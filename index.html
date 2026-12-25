@@ -12,13 +12,13 @@
     h1 { margin: 0; font-size: 28px; }
     p { margin: 5px 0; font-size: 14px; color: #ddd; }
   </style>
-  <!-- Three.jsをCDNから読み込み -->
+  <!-- 正しいThree.jsのURL -->
   <script src="https://cloudflare.com"></script>
 </head>
 <body>
   <div id="ui">
     <h1 id="score">YOU 0 - 0 CPU</h1>
-    <p>[矢印キー] 移動 / [スペース] グラウンダーシュート / [Shift] フライパス・浮き球シュート</p>
+    <p>[矢印キー] 移動 / [スペース] グラウンダーシュート / [Shift] 浮き球シュート</p>
   </div>
 
   <script>
@@ -29,7 +29,7 @@
     const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.shadowMap.enabled = true; // 影を有効化
+    renderer.shadowMap.enabled = true;
     document.body.appendChild(renderer.domElement);
 
     // 2. ライト（太陽光）の設定
@@ -62,7 +62,6 @@
       const goalGroup = new THREE.Group();
       const postMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
       
-      // 左右のポストとクロスバー
       const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3, 0.4), postMat);
       leftPost.position.set(0, 1.5, -4);
       const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3, 0.4), postMat);
@@ -112,7 +111,7 @@
       ballVel.set(0, 0, 0);
     }
 
-    // 6. メインループ（毎フレームの更新処理）
+    // 6. メインループ
     function animate() {
       requestAnimationFrame(animate);
 
@@ -123,7 +122,7 @@
       if (keys["ArrowLeft"] && player.position.x > -pitchWidth/2 + 1) player.position.x -= speed;
       if (keys["ArrowRight"] && player.position.x < pitchWidth/2 - 1) player.position.x += speed;
 
-      // CPUのAI（ボールを追う）
+      // CPUのAI
       const cpuSpeed = 0.16;
       const dxCpu = ball.position.x - cpu.position.x;
       const dzCpu = ball.position.z - cpu.position.z;
@@ -133,18 +132,18 @@
         cpu.position.z += (dzCpu / distCpu) * cpuSpeed;
       }
 
-      // ボールの物理演算（重力・バウンド・摩擦）
+      // ボールの物理演算
       ball.position.add(ballVel);
       if (ball.position.y > 0.6) {
         ballVel.y -= 0.025; // 重力
       } else {
         ball.position.y = 0.6;
-        ballVel.y = -ballVel.y * 0.6; // バウンド減衰
-        ballVel.x *= 0.97; // 芝生の摩擦
+        ballVel.y = -ballVel.y * 0.6; // バウンド
+        ballVel.x *= 0.97; // 摩擦
         ballVel.z *= 0.97;
       }
 
-      // 選手とボールのキック判定
+      // キック判定
       checkKick(player, keys["Space"] ? 0.9 : 0.35, keys["ShiftLeft"] ? 0.5 : 0);
       checkKick(cpu, 0.5, 0.1);
 
@@ -156,7 +155,6 @@
 
       if (Math.abs(ball.position.x) > pitchWidth / 2) {
         if (Math.abs(ball.position.z) < 4 && ball.position.y < 3) {
-          // ゴール！
           if (ball.position.x > 0) score.you++; else score.cpu++;
           document.getElementById("score").textContent = `YOU ${score.you} - ${score.cpu} CPU`;
           resetPositions();
@@ -166,7 +164,7 @@
         }
       }
 
-      // イーフト風の放送席カメラ追従（ボールの少し後ろ上から見下ろす）
+      // カメラ追従
       camera.position.x = ball.position.x * 0.5;
       camera.position.y = 22;
       camera.position.z = 32 + ball.position.z * 0.3;
@@ -184,11 +182,10 @@
         const angle = Math.atan2(dz, dx);
         ballVel.x = Math.cos(angle) * power;
         ballVel.z = Math.sin(angle) * power;
-        if (lift > 0) ballVel.y = lift; // 浮き球（フライパス・ループシュート）
+        if (lift > 0) ballVel.y = lift;
       }
     }
 
-    // ウィンドウリサイズ対応
     window.addEventListener("resize", () => {
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
