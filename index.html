@@ -2,171 +2,374 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <title>3D Mini Soccer (Zero Dependency)</title>
+  <title>eFootball Style Web Game</title>
   <style>
     body {
-      margin: 0;
-      background-color: #111;
-      color: white;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      height: 100vh;
-      font-family: sans-serif;
-      overflow: hidden;
+      margin: 0; background: #0a0a0a; color: white;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      height: 100vh; font-family: 'Segoe UI', sans-serif; overflow: hidden;
     }
+    #hud {
+      width: 960px; display: flex; justify-content: space-between; align-items: center;
+      background: linear-gradient(90deg, #001f3f, #003366, #3d0000);
+      padding: 8px 20px; box-sizing: border-box; border-radius: 6px 6px 0 0;
+      border-bottom: 2px solid #00ffcc;
+    }
+    .team-badge { font-weight: bold; font-size: 18px; letter-spacing: 1px; }
+    .score-box { font-size: 24px; font-weight: 900; color: #00ffcc; background: rgba(0,0,0,0.6); padding: 2px 16px; border-radius: 4px; }
     canvas {
-      background: linear-gradient(to bottom, #4facfe 0%, #00f2fe 35%, #1e5631 35%, #2e8b57 100%);
-      border: 3px solid #fff;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+      background: #111; border: 2px solid #333; box-shadow: 0 15px 40px rgba(0,0,0,0.9);
     }
-    .info { margin-top: 10px; font-size: 14px; color: #ddd; }
-    h2 { margin: 0 0 10px 0; }
+    .controls {
+      margin-top: 8px; font-size: 13px; color: #bbb; background: #1a1a1a;
+      padding: 6px 16px; border-radius: 20px;
+    }
+    span.key { color: #00ffcc; font-weight: bold; }
   </style>
 </head>
 <body>
 
-  <h2 id="score">YOU 0 - 0 CPU</h2>
-  <canvas id="gameCanvas" width="900" height="540"></canvas>
-  <div class="info">[矢印キー] 移動 / [スペース] グラウンダーシュート / [Shift] フライパス・ループシュート</div>
+  <div id="hud">
+    <div class="team-badge" style="color:#4da6ff;">BLUE FC (YOU)</div>
+    <div class="score-box" id="score">0 - 0</div>
+    <div class="team-badge" style="color:#ff6666;">RED UNITED (CPU)</div>
+  </div>
+  <canvas id="game" width="960" height="560"></canvas>
+  <div class="controls">
+    <span class="key">[矢印キー]</span> 移動 / 
+    <span class="key">[Shift]</span> ダッシュ / 
+    <span class="key">[Z]</span> パス / 
+    <span class="key">[X]</span> フライパス / 
+    <span class="key">[Space]</span> シュート / 
+    <span class="key">[Q]</span> カーソル切替
+  </div>
 
   <script>
-    const canvas = document.getElementById("gameCanvas");
+    const canvas = document.getElementById("game");
     const ctx = canvas.getContext("2d");
 
-    // 3D空間のサイズ設定（X:左右, Y:高さ, Z:奥行き）
-    const PITCH_W = 800;
-    const PITCH_D = 500;
-    const GOAL_W = 140;
-    const GOAL_H = 55;
+    // 広大なスタジアムピッチ設定（X:長さ, Y:高さ, Z:幅）
+    const PITCH_W = 1800;
+    const PITCH_D = 1100;
+    const GOAL_W = 200;
+    const GOAL_H = 65;
 
     let score = { you: 0, cpu: 0 };
     const keys = {};
-    window.addEventListener("keydown", e => keys[e.code] = true);
-    window.addEventListener("keyup", e => keys[e.code] = false);
+    let walkFrame = 0;
 
-    // プレイヤー・CPU・ボールの3D座標
-    const player = { x: -150, y: 0, z: 0, r: 16, h: 42, speed: 4.5, color: "#1e90ff" };
-    const cpu = { x: 150, y: 0, z: 0, r: 16, h: 42, speed: 3.0, color: "#ff4500" };
-    const ball = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: 10 };
+    // カメラ位置（ボールを追従する放送席カメラ）
+    const cam = { x: 0, z: 0 };
 
-    function resetPositions() {
-      player.x = -150; player.z = 0;
-      cpu.x = 150; cpu.z = 0;
-      ball.x = 0; ball.y = 0; ball.z = 0;
-      ball.vx = 0; ball.vy = 0; ball.vz = 0;
+    // ボールオブジェクト（保持者オーナー管理付き）
+    const ball = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: 9, owner: null, cooldown: 0 };
+
+    // 選手データ生成（4vs4 + 両チームGK）
+    const players = [];
+    function initTeams() {
+      players.length = 0;
+      // 味方チーム (BLUE)
+      players.push({ id: 0, team: "you", role: "GK", homeX: -PITCH_W/2 + 35, homeZ: 0, x: -PITCH_W/2 + 35, z: 0, dir: 0, speed: 3.6 });
+      players.push({ id: 1, team: "you", role: "DF", homeX: -350, homeZ: 0, x: -350, z: 0, dir: 0, speed: 4.0 });
+      players.push({ id: 2, team: "you", role: "MF", homeX: -120, homeZ: -200, x: -120, z: -200, dir: 0, speed: 4.3 });
+      players.push({ id: 3, team: "you", role: "MF", homeX: -120, homeZ: 200, x: -120, z: 200, dir: 0, speed: 4.3 });
+      players.push({ id: 4, team: "you", role: "FW", homeX: -30, homeZ: 0, x: -30, z: 0, dir: 0, speed: 4.6 });
+
+      // 相手チーム (RED)
+      players.push({ id: 5, team: "cpu", role: "GK", homeX: PITCH_W/2 - 35, homeZ: 0, x: PITCH_W/2 - 35, z: 0, dir: Math.PI, speed: 3.6 });
+      players.push({ id: 6, team: "cpu", role: "DF", homeX: 350, homeZ: 0, x: 350, z: 0, dir: Math.PI, speed: 3.8 });
+      players.push({ id: 7, team: "cpu", role: "MF", homeX: 150, homeZ: -200, x: 150, z: -200, dir: Math.PI, speed: 4.0 });
+      players.push({ id: 8, team: "cpu", role: "MF", homeX: 150, homeZ: 200, x: 150, z: 200, dir: Math.PI, speed: 4.0 });
+      players.push({ id: 9, team: "cpu", role: "FW", homeX: 80, homeZ: 0, x: 80, z: 0, dir: Math.PI, speed: 4.2 });
     }
 
-    // 3D座標(x, y, z)を画面上の2D座標に変換するカメラ投影関数
+    let activePlayerId = 4; // 操作中の選手ID（最初はFW）
+    initTeams();
+
+    function resetKickoff() {
+      initTeams();
+      ball.x = 0; ball.y = 0; ball.z = 0;
+      ball.vx = 0; ball.vy = 0; ball.vz = 0;
+      ball.owner = null;
+      activePlayerId = 4;
+    }
+
+    // キー入力＆アクション処理
+    window.addEventListener("keydown", e => {
+      if (!keys[e.code]) {
+        // Qキーでボールに一番近い味方にカーソル切替
+        if (e.code === "KeyQ") switchNearestPlayer();
+        // Zキーでグラウンダーパス
+        if (e.code === "KeyZ" && ball.owner && ball.owner.team === "you") passBall(false);
+        // Xキーでフライパス（浮き球）
+        if (e.code === "KeyX" && ball.owner && ball.owner.team === "you") passBall(true);
+        // スペースキーでシュート
+        if (e.code === "Space" && ball.owner && ball.owner.team === "you") shootBall();
+      }
+      keys[e.code] = true;
+    });
+    window.addEventListener("keyup", e => keys[e.code] = false);
+
+    function switchNearestPlayer() {
+      let bestDist = Infinity;
+      players.forEach(p => {
+        if (p.team === "you" && p.role !== "GK" && p.id !== activePlayerId) {
+          const d = Math.hypot(ball.x - p.x, ball.z - p.z);
+          if (d < bestDist) { bestDist = d; activePlayerId = p.id; }
+        }
+      });
+    }
+
+    // パス処理（向いている方向にいる味方を自動サーチして足元へ蹴る）
+    function passBall(isLob) {
+      const passer = ball.owner;
+      let target = null;
+      let bestScore = -Infinity;
+
+      players.forEach(p => {
+        if (p.team === passer.team && p.id !== passer.id) {
+          const dx = p.x - passer.x;
+          const dz = p.z - passer.z;
+          const dist = Math.hypot(dx, dz);
+          const angleToMate = Math.atan2(dz, dx);
+          const angleDiff = Math.abs(Math.atan2(Math.sin(angleToMate - passer.dir), Math.cos(angleToMate - passer.dir)));
+          // 前方にいる味方を優先
+          if (angleDiff < Math.PI / 1.8 && dist < 800) {
+            const score = 1000 - dist - angleDiff * 300;
+            if (score > bestScore) { bestScore = score; target = p; }
+          }
+        }
+      });
+
+      ball.owner = null;
+      ball.cooldown = 15;
+      if (target) {
+        const dx = target.x - passer.x;
+        const dz = target.z - passer.z;
+        const dist = Math.hypot(dx, dz);
+        const power = Math.min(18, Math.max(9, dist * 0.032));
+        ball.vx = (dx / dist) * power;
+        ball.vz = (dz / dist) * power;
+        ball.vy = isLob ? 11 : 0;
+        if (passer.team === "you") activePlayerId = target.id; // パス先に自動カーソル移動
+      } else {
+        ball.vx = Math.cos(passer.dir) * 14;
+        ball.vz = Math.sin(passer.dir) * 14;
+        ball.vy = isLob ? 10 : 0;
+      }
+    }
+
+    // シュート処理（相手ゴール枠に向かって強烈なシュート）
+    function shootBall() {
+      const shooter = ball.owner;
+      const goalX = shooter.team === "you" ? PITCH_W / 2 : -PITCH_W / 2;
+      // 少し上下に狙いを散らす
+      const targetZ = (Math.random() - 0.5) * (GOAL_W * 0.8);
+      const dx = goalX - shooter.x;
+      const dz = targetZ - shooter.z;
+      const dist = Math.hypot(dx, dz);
+
+      ball.owner = null;
+      ball.cooldown = 20;
+      const power = 21;
+      ball.vx = (dx / dist) * power;
+      ball.vz = (dz / dist) * power;
+      ball.vy = 4.5; // 少し浮くライナーシュート
+    }
+
+    // 3D空間座標をカメラ追従の2D画面座標へ変換
     function project(x, y, z) {
-      // 奥行き(z)に応じた遠近感スケール（手前が大きく、奥が小さくなる）
-      const depthFactor = (z + PITCH_D / 2) / PITCH_D; // 0(奥) 〜 1(手前)
-      const scale = 0.62 + depthFactor * 0.45;
+      const relX = x - cam.x;
+      const relZ = z - cam.z;
+      // 奥行きに応じた遠近法スケール
+      const depth = (relZ + 550) / 1100;
+      const scale = Math.max(0.45, Math.min(1.35, 0.72 + depth * 0.45));
       
-      const screenX = canvas.width / 2 + x * scale;
-      const groundY = 230 + depthFactor * 260; // ピッチの地面位置
-      const screenY = groundY - y * scale;     // 高さ(y)の分だけ上にずらす
-      
-      return { x: screenX, y: screenY, scale: scale, groundY: groundY };
+      const screenX = canvas.width / 2 + relX * scale;
+      const groundY = canvas.height * 0.55 + relZ * 0.48 * scale;
+      const screenY = groundY - y * scale;
+      return { x: screenX, y: screenY, scale, groundY };
     }
 
     function update() {
-      // 1. プレイヤーの移動
-      if (keys["ArrowUp"] && player.z > -PITCH_D / 2 + 15) player.z -= player.speed;
-      if (keys["ArrowDown"] && player.z < PITCH_D / 2 - 15) player.z += player.speed;
-      if (keys["ArrowLeft"] && player.x > -PITCH_W / 2 + 15) player.x -= player.speed;
-      if (keys["ArrowRight"] && player.x < PITCH_W / 2 - 15) player.x += player.speed;
+      walkFrame += 0.2;
+      if (ball.cooldown > 0) ball.cooldown--;
 
-      // 2. CPUの移動（ボールを追いかける）
-      const dxCpu = ball.x - cpu.x;
-      const dzCpu = ball.z - cpu.z;
-      const distCpu = Math.hypot(dxCpu, dzCpu);
-      if (distCpu > 1) {
-        cpu.x += (dxCpu / distCpu) * cpu.speed;
-        cpu.z += (dzCpu / distCpu) * cpu.speed;
-      }
+      // 1. 選手のAIと操作更新
+      players.forEach(p => {
+        let moveX = 0, moveZ = 0;
+        let currentSpeed = p.speed;
 
-      // 3. ボールの3D物理演算（重力・バウンド・芝の摩擦）
-      ball.x += ball.vx;
-      ball.y += ball.vy;
-      ball.z += ball.vz;
+        if (p.id === activePlayerId && p.team === "you") {
+          // プレイヤー操作
+          if (keys["ShiftLeft"] || keys["ShiftRight"]) currentSpeed *= 1.45; // ダッシュ
+          if (keys["ArrowUp"]) moveZ -= 1;
+          if (keys["ArrowDown"]) moveZ += 1;
+          if (keys["ArrowLeft"]) moveX -= 1;
+          if (keys["ArrowRight"]) moveX += 1;
+        } else if (p.role === "GK") {
+          // ゴールキーパーAI（ゴールライン上でボールのZ座標に合わせて横移動＆飛び出し）
+          const goalX = p.team === "you" ? -PITCH_W/2 + 30 : PITCH_W/2 - 30;
+          const targetZ = Math.max(-GOAL_W/2 + 10, Math.min(GOAL_W/2 - 10, ball.z * 0.85));
+          const dx = goalX - p.x;
+          const dz = targetZ - p.z;
+          if (Math.hypot(dx, dz) > 3) { moveX = dx; moveZ = dz; }
+        } else {
+          // 味方CPU & 相手CPUのAI
+          const distToBall = Math.hypot(ball.x - p.x, ball.z - p.z);
+          if (ball.owner && ball.owner.id === p.id) {
+            // 相手CPUがボールを持っている時：ゴールへドリブル＆シュート
+            const targetX = -PITCH_W / 2 + 180;
+            moveX = targetX - p.x;
+            moveZ = (Math.sin(walkFrame * 0.1) * 150) - p.z;
+            if (p.x < -PITCH_W / 2 + 360 && Math.random() < 0.04) shootBall();
+            else if (Math.random() < 0.015) passBall(false);
+          } else if ((!ball.owner || ball.owner.team !== p.team) && distToBall < 320) {
+            // ボールがフリーまたは相手持ちならプレスに行く
+            moveX = ball.x - p.x;
+            moveZ = ball.z - p.z;
+          } else {
+            // ポジショニング（ボールの位置に合わせてラインを押し上げる）
+            const shiftX = ball.x * 0.45;
+            const targetX = Math.max(-PITCH_W/2 + 80, Math.min(PITCH_W/2 - 80, p.homeX + shiftX));
+            const targetZ = p.homeZ + ball.z * 0.25;
+            if (Math.hypot(targetX - p.x, targetZ - p.z) > 15) {
+              moveX = targetX - p.x;
+              moveZ = targetZ - p.z;
+            }
+          }
+        }
 
-      if (ball.y > 0) {
-        ball.vy -= 0.45; // 重力
-      } else {
+        // 移動の実行と向き更新
+        const len = Math.hypot(moveX, moveZ);
+        if (len > 0) {
+          p.x += (moveX / len) * currentSpeed;
+          p.z += (moveZ / len) * currentSpeed;
+          p.dir = Math.atan2(moveZ, moveX);
+          p.isMoving = true;
+        } else {
+          p.isMoving = false;
+        }
+
+        // ピッチ外に出ない制限
+        p.x = Math.max(-PITCH_W/2 + 15, Math.min(PITCH_W/2 - 15, p.x));
+        p.z = Math.max(-PITCH_D/2 + 15, Math.min(PITCH_D/2 - 15, p.z));
+
+        // ボール奪取・トラップ判定
+        if (ball.cooldown === 0 && ball.y < 32) {
+          const dist = Math.hypot(ball.x - p.x, ball.z - p.z);
+          if (dist < 24 && (!ball.owner || (ball.owner.team !== p.team && Math.random() < 0.18))) {
+            ball.owner = p;
+            ball.vx = 0; ball.vy = 0; ball.vz = 0;
+            if (p.team === "you") activePlayerId = p.id;
+          }
+        }
+      });
+
+      // 2. ボールの挙動（ドリブル追従 or 空中・転がり物理）
+      if (ball.owner) {
+        // 足元に吸い付くドリブル（走るリズムに合わせて少し前に転がる）
+        const dribbleOffset = 16 + (ball.owner.isMoving ? Math.abs(Math.sin(walkFrame * 1.5)) * 8 : 0);
+        ball.x = ball.owner.x + Math.cos(ball.owner.dir) * dribbleOffset;
+        ball.z = ball.owner.z + Math.sin(ball.owner.dir) * dribbleOffset;
         ball.y = 0;
-        if (Math.abs(ball.vy) > 1.5) {
-          ball.vy = -ball.vy * 0.6; // バウンド
+      } else {
+        ball.x += ball.vx;
+        ball.y += ball.vy;
+        ball.z += ball.vz;
+
+        if (ball.y > 0) {
+          ball.vy -= 0.42; // 重力
         } else {
-          ball.vy = 0;
+          ball.y = 0;
+          if (Math.abs(ball.vy) > 1.5) ball.vy = -ball.vy * 0.55;
+          else ball.vy = 0;
+          ball.vx *= 0.965; // 芝生の摩擦
+          ball.vz *= 0.965;
         }
-        ball.vx *= 0.96; // 摩擦
-        ball.vz *= 0.96;
-      }
 
-      // 4. キック判定
-      checkKick(player, keys["Space"] ? 14 : 6, keys["ShiftLeft"] ? 11 : 0);
-      checkKick(cpu, 8, 3);
+        // タッチライン（上下）跳ね返り
+        if (Math.abs(ball.z) > PITCH_D / 2) {
+          ball.vz *= -0.7;
+          ball.z = Math.sign(ball.z) * (PITCH_D / 2);
+        }
 
-      // 5. ピッチ端の跳ね返り＆ゴール判定
-      if (Math.abs(ball.z) > PITCH_D / 2) {
-        ball.vz *= -0.8;
-        ball.z = Math.sign(ball.z) * (PITCH_D / 2);
-      }
-
-      if (Math.abs(ball.x) > PITCH_W / 2) {
-        // ゴール枠内（幅と高さ）に入っているかチェック
-        if (Math.abs(ball.z) < GOAL_W / 2 && ball.y < GOAL_H) {
-          if (ball.x > 0) score.you++; else score.cpu++;
-          document.getElementById("score").textContent = `YOU ${score.you} - ${score.cpu} CPU`;
-          resetPositions();
-        } else {
-          ball.vx *= -0.8;
-          ball.x = Math.sign(ball.x) * (PITCH_W / 2);
+        // ゴール判定＆ゴールライン跳ね返り
+        if (Math.abs(ball.x) > PITCH_W / 2) {
+          if (Math.abs(ball.z) < GOAL_W / 2 && ball.y < GOAL_H) {
+            if (ball.x > 0) score.you++; else score.cpu++;
+            document.getElementById("score").textContent = `${score.you} - ${score.cpu}`;
+            resetKickoff();
+          } else {
+            ball.vx *= -0.7;
+            ball.x = Math.sign(ball.x) * (PITCH_W / 2);
+          }
         }
       }
+
+      // 3. 放送席カメラの滑らかな追従
+      cam.x += (ball.x * 0.85 - cam.x) * 0.08;
+      cam.z += (ball.z * 0.75 - cam.z) * 0.08;
     }
 
-    function checkKick(entity, power, lift) {
-      const dx = ball.x - entity.x;
-      const dz = ball.z - entity.z;
-      const dist = Math.hypot(dx, dz);
+    // 描画処理
+    function drawStadium() {
+      // スタジアム観客席の暗い背景
+      ctx.fillStyle = "#181c24";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      if (dist < entity.r + ball.r + 4 && ball.y < entity.h) {
-        const angle = Math.atan2(dz, dx);
-        ball.vx = Math.cos(angle) * power;
-        ball.vz = Math.sin(angle) * power;
-        if (lift > 0) ball.vy = lift;
+      // 芝生の縞模様（12分割のツートンカラー）
+      const stripes = 12;
+      const stripeW = PITCH_W / stripes;
+      for (let i = 0; i < stripes; i++) {
+        const x1 = -PITCH_W / 2 + i * stripeW;
+        const x2 = x1 + stripeW;
+        const tl = project(x1, 0, -PITCH_D / 2);
+        const tr = project(x2, 0, -PITCH_D / 2);
+        const br = project(x2, 0, PITCH_D / 2);
+        const bl = project(x1, 0, PITCH_D / 2);
+
+        ctx.fillStyle = i % 2 === 0 ? "#247a3d" : "#2b8c47";
+        ctx.beginPath();
+        ctx.moveTo(tl.x, tl.y); ctx.lineTo(tr.x, tr.y);
+        ctx.lineTo(br.x, br.y); ctx.lineTo(bl.x, bl.y);
+        ctx.closePath();
+        ctx.fill();
       }
-    }
 
-    function drawPitch() {
-      // ピッチの4隅を投影して台形の3Dフィールドを描画
-      const tl = project(-PITCH_W / 2, 0, -PITCH_D / 2);
-      const tr = project(PITCH_W / 2, 0, -PITCH_D / 2);
-      const br = project(PITCH_W / 2, 0, PITCH_D / 2);
-      const bl = project(-PITCH_W / 2, 0, PITCH_D / 2);
+      // 白線の描画ヘルパー
+      ctx.strokeStyle = "rgba(255,255,255,0.85)";
+      ctx.lineWidth = 2.5;
+      function drawLine3D(x1, z1, x2, z2) {
+        const p1 = project(x1, 0, z1);
+        const p2 = project(x2, 0, z2);
+        ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+      }
 
-      ctx.fillStyle = "#2e8b57";
+      // 外枠・センターライン
+      drawLine3D(-PITCH_W/2, -PITCH_D/2, PITCH_W/2, -PITCH_D/2);
+      drawLine3D(PITCH_W/2, -PITCH_D/2, PITCH_W/2, PITCH_D/2);
+      drawLine3D(PITCH_W/2, PITCH_D/2, -PITCH_W/2, PITCH_D/2);
+      drawLine3D(-PITCH_W/2, PITCH_D/2, -PITCH_W/2, -PITCH_D/2);
+      drawLine3D(0, -PITCH_D/2, 0, PITCH_D/2);
+
+      // ペナルティエリア（左右）
+      const paW = 240, paD = 440;
+      drawLine3D(-PITCH_W/2, -paD/2, -PITCH_W/2 + paW, -paD/2);
+      drawLine3D(-PITCH_W/2 + paW, -paD/2, -PITCH_W/2 + paW, paD/2);
+      drawLine3D(-PITCH_W/2 + paW, paD/2, -PITCH_W/2, paD/2);
+
+      drawLine3D(PITCH_W/2, -paD/2, PITCH_W/2 - paW, -paD/2);
+      drawLine3D(PITCH_W/2 - paW, -paD/2, PITCH_W/2 - paW, paD/2);
+      drawLine3D(PITCH_W/2 - paW, paD/2, PITCH_W/2, paD/2);
+
+      // センターサークル
       ctx.beginPath();
-      ctx.moveTo(tl.x, tl.y);
-      ctx.lineTo(tr.x, tr.y);
-      ctx.lineTo(br.x, br.y);
-      ctx.lineTo(bl.x, bl.y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = "#ffffff";
-      ctx.lineWidth = 3;
-      ctx.stroke();
-
-      // センターライン
-      const ct = project(0, 0, -PITCH_D / 2);
-      const cb = project(0, 0, PITCH_D / 2);
-      ctx.beginPath();
-      ctx.moveTo(ct.x, ct.y);
-      ctx.lineTo(cb.x, cb.y);
-      ctx.stroke();
+      for (let a = 0; a <= Math.PI * 2; a += 0.2) {
+        const pt = project(Math.cos(a) * 140, 0, Math.sin(a) * 140);
+        if (a === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.closePath(); ctx.stroke();
     }
 
     function drawGoal(xPos) {
@@ -174,39 +377,77 @@
       const p2 = project(xPos, 0, GOAL_W / 2);
       const t1 = project(xPos, GOAL_H, -GOAL_W / 2);
       const t2 = project(xPos, GOAL_H, GOAL_W / 2);
+      const netDepth = xPos < 0 ? -45 : 45;
+      const b1 = project(xPos + netDepth, 0, -GOAL_W / 2);
+      const b2 = project(xPos + netDepth, 0, GOAL_W / 2);
 
+      // ゴールネットの網目風塗りつぶし
+      ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y); ctx.lineTo(t1.x, t1.y); ctx.lineTo(t2.x, t2.y); ctx.lineTo(p2.x, p2.y);
+      ctx.closePath(); ctx.fill();
+
+      // 枠ポスト
       ctx.strokeStyle = "#ffffff";
       ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(p1.x, p1.y);
-      ctx.lineTo(t1.x, t1.y);
-      ctx.lineTo(t2.x, t2.y);
-      ctx.lineTo(p2.x, p2.y);
+      ctx.moveTo(p1.x, p1.y); ctx.lineTo(t1.x, t1.y); ctx.lineTo(t2.x, t2.y); ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+
+      // 奥のネットフレーム
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(t1.x, t1.y); ctx.lineTo(b1.x, b1.y); ctx.lineTo(b2.x, b2.y); ctx.lineTo(t2.x, t2.y);
       ctx.stroke();
     }
 
-    function drawPlayer(p) {
+    function drawHumanPlayer(p) {
       const pos = project(p.x, 0, p.z);
-      const w = p.r * 2 * pos.scale;
-      const h = p.h * pos.scale;
+      const s = pos.scale;
+      const swing = p.isMoving ? Math.sin(walkFrame * 1.6) * 6 * s : 0;
 
-      // 足元の影
-      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      // 1. 足元の影
+      ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
       ctx.beginPath();
-      ctx.ellipse(pos.x, pos.y, w * 0.7, w * 0.35, 0, 0, Math.PI * 2);
+      ctx.ellipse(pos.x, pos.y, 14 * s, 6 * s, 0, 0, Math.PI * 2);
       ctx.fill();
 
-      // 体（ユニフォーム）
-      ctx.fillStyle = p.color;
-      ctx.fillRect(pos.x - w / 2, pos.y - h, w, h * 0.75);
-      ctx.strokeStyle = "#000";
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(pos.x - w / 2, pos.y - h, w, h * 0.75);
+      // 2. 操作中選手の頭上カーソル（イーフト風の逆三角形マーカー）
+      if (p.id === activePlayerId) {
+        const markerY = pos.y - 58 * s + Math.sin(walkFrame) * 3;
+        ctx.fillStyle = "#00ffcc";
+        ctx.beginPath();
+        ctx.moveTo(pos.x - 7 * s, markerY - 10 * s);
+        ctx.lineTo(pos.x + 7 * s, markerY - 10 * s);
+        ctx.lineTo(pos.x, markerY);
+        ctx.closePath();
+        ctx.fill();
+      }
 
-      // 頭
-      ctx.fillStyle = "#ffdbac";
+      // 3. 両足（走るアニメーション）
+      ctx.strokeStyle = "#222";
+      ctx.lineWidth = 4 * s;
       ctx.beginPath();
-      ctx.arc(pos.x, pos.y - h - w * 0.25, w * 0.38, 0, Math.PI * 2);
+      ctx.moveTo(pos.x - 4 * s, pos.y - 16 * s);
+      ctx.lineTo(pos.x - 4 * s + swing, pos.y);
+      ctx.moveTo(pos.x + 4 * s, pos.y - 16 * s);
+      ctx.lineTo(pos.x + 4 * s - swing, pos.y);
+      ctx.stroke();
+
+      // 4. ユニフォーム（胴体）
+      const jerseyColor = p.role === "GK" ? "#eab308" : (p.team === "you" ? "#1d4ed8" : "#dc2626");
+      ctx.fillStyle = jerseyColor;
+      ctx.beginPath();
+      ctx.roundRect(pos.x - 9 * s, pos.y - 34 * s, 18 * s, 20 * s, 4 * s);
+      ctx.fill();
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // 5. 頭部
+      ctx.fillStyle = "#f1c27d";
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y - 41 * s, 7 * s, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -215,9 +456,9 @@
       const pos = project(ball.x, ball.y, ball.z);
       const r = ball.r * pos.scale;
 
-      // 地面に落ちる影（ボールが高く浮くほど影が小さくなる）
-      const shadowScale = Math.max(0.3, 1 - ball.y / 200);
-      ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+      // 影
+      const shadowScale = Math.max(0.3, 1 - ball.y / 250);
+      ctx.fillStyle = "rgba(0,0,0,0.45)";
       ctx.beginPath();
       ctx.ellipse(pos.x, pos.groundY, r * shadowScale, r * 0.5 * shadowScale, 0, 0, Math.PI * 2);
       ctx.fill();
@@ -227,34 +468,28 @@
       ctx.beginPath();
       ctx.arc(pos.x, pos.y - r, r, 0, Math.PI * 2);
       ctx.fill();
-      ctx.strokeStyle = "#000";
+      ctx.strokeStyle = "#111";
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }
 
-    function draw() {
+    function render() {
+      update();
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      drawPitch();
+      drawStadium();
       drawGoal(-PITCH_W / 2);
       drawGoal(PITCH_W / 2);
 
-      // 奥にあるオブジェクトから手前の順に描画（3Dの前後関係を正しく見せる）
-      const objects = [
-        { z: player.z, draw: () => drawPlayer(player) },
-        { z: cpu.z, draw: () => drawPlayer(cpu) },
-        { z: ball.z, draw: () => drawBall() }
-      ];
-      objects.sort((a, b) => a.z - b.z);
-      objects.forEach(obj => obj.draw());
+      // 奥行き（Z座標）でソートして手前が重なるように描画
+      const renderList = players.map(p => ({ z: p.z, draw: () => drawHumanPlayer(p) }));
+      renderList.push({ z: ball.z, draw: () => drawBall() });
+      renderList.sort((a, b) => a.z - b.z);
+      renderList.forEach(item => item.draw());
+
+      requestAnimationFrame(render);
     }
 
-    function loop() {
-      update();
-      draw();
-      requestAnimationFrame(loop);
-    }
-
-    loop();
+    render();
   </script>
 </body>
 </html>
