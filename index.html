@@ -2,197 +2,259 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8">
-  <title>3D Mini Soccer (Three.js)</title>
+  <title>3D Mini Soccer (Zero Dependency)</title>
   <style>
-    body { margin: 0; overflow: hidden; background: #000; font-family: sans-serif; }
-    #ui {
-      position: absolute; top: 15px; width: 100%; text-align: center;
-      color: white; pointer-events: none; text-shadow: 2px 2px 4px #000;
+    body {
+      margin: 0;
+      background-color: #111;
+      color: white;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      font-family: sans-serif;
+      overflow: hidden;
     }
-    h1 { margin: 0; font-size: 28px; }
-    p { margin: 5px 0; font-size: 14px; color: #ddd; }
+    canvas {
+      background: linear-gradient(to bottom, #4facfe 0%, #00f2fe 35%, #1e5631 35%, #2e8b57 100%);
+      border: 3px solid #fff;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.8);
+    }
+    .info { margin-top: 10px; font-size: 14px; color: #ddd; }
+    h2 { margin: 0 0 10px 0; }
   </style>
-  <!-- 正しいThree.jsのURL -->
-  <script src="https://cloudflare.com"></script>
 </head>
 <body>
-  <div id="ui">
-    <h1 id="score">YOU 0 - 0 CPU</h1>
-    <p>[矢印キー] 移動 / [スペース] グラウンダーシュート / [Shift] 浮き球シュート</p>
-  </div>
+
+  <h2 id="score">YOU 0 - 0 CPU</h2>
+  <canvas id="gameCanvas" width="900" height="540"></canvas>
+  <div class="info">[矢印キー] 移動 / [スペース] グラウンダーシュート / [Shift] フライパス・ループシュート</div>
 
   <script>
-    // 1. シーン・カメラ・レンダラーの初期設定
-    const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x87ceeb); // 空の色
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
 
-    const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.shadowMap.enabled = true;
-    document.body.appendChild(renderer.domElement);
+    // 3D空間のサイズ設定（X:左右, Y:高さ, Z:奥行き）
+    const PITCH_W = 800;
+    const PITCH_D = 500;
+    const GOAL_W = 140;
+    const GOAL_H = 55;
 
-    // 2. ライト（太陽光）の設定
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
-    scene.add(ambientLight);
-    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
-    dirLight.position.set(20, 40, 20);
-    dirLight.castShadow = true;
-    scene.add(dirLight);
-
-    // 3. ピッチ（芝生）の作成
-    const pitchWidth = 60, pitchDepth = 40;
-    const pitchGeo = new THREE.PlaneGeometry(pitchWidth, pitchDepth);
-    const pitchMat = new THREE.MeshLambertMaterial({ color: 0x2e8b57 });
-    const pitch = new THREE.Mesh(pitchGeo, pitchMat);
-    pitch.rotation.x = -Math.PI / 2;
-    pitch.receiveShadow = true;
-    scene.add(pitch);
-
-    // 白線（センターライン）
-    const lineGeo = new THREE.PlaneGeometry(0.3, pitchDepth);
-    const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const centerLine = new THREE.Mesh(lineGeo, lineMat);
-    centerLine.rotation.x = -Math.PI / 2;
-    centerLine.position.y = 0.01;
-    scene.add(centerLine);
-
-    // 4. ゴールポストの作成関数
-    function createGoal(xPos) {
-      const goalGroup = new THREE.Group();
-      const postMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-      
-      const leftPost = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3, 0.4), postMat);
-      leftPost.position.set(0, 1.5, -4);
-      const rightPost = new THREE.Mesh(new THREE.BoxGeometry(0.4, 3, 0.4), postMat);
-      rightPost.position.set(0, 1.5, 4);
-      const crossBar = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 8.4), postMat);
-      crossBar.position.set(0, 3, 0);
-
-      goalGroup.add(leftPost, rightPost, crossBar);
-      goalGroup.position.set(xPos, 0, 0);
-      scene.add(goalGroup);
-    }
-    createGoal(-pitchWidth / 2); // 左ゴール（自陣）
-    createGoal(pitchWidth / 2);  // 右ゴール（相手陣）
-
-    // 5. 選手とボールの作成
-    function createPlayer(color, x, z) {
-      const geo = new THREE.CylinderGeometry(0.8, 0.8, 2.2, 16);
-      const mat = new THREE.MeshLambertMaterial({ color: color });
-      const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(x, 1.1, z);
-      mesh.castShadow = true;
-      scene.add(mesh);
-      return mesh;
-    }
-
-    const player = createPlayer(0x1e90ff, -10, 0); // 青：自分
-    const cpu = createPlayer(0xff4500, 10, 0);     // 赤：CPU
-
-    const ballGeo = new THREE.SphereGeometry(0.6, 16, 16);
-    const ballMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-    const ball = new THREE.Mesh(ballGeo, ballMat);
-    ball.position.set(0, 0.6, 0);
-    ball.castShadow = true;
-    scene.add(ball);
-
-    // 物理・ゲーム状態変数
-    let ballVel = new THREE.Vector3(0, 0, 0);
     let score = { you: 0, cpu: 0 };
     const keys = {};
     window.addEventListener("keydown", e => keys[e.code] = true);
     window.addEventListener("keyup", e => keys[e.code] = false);
 
+    // プレイヤー・CPU・ボールの3D座標
+    const player = { x: -150, y: 0, z: 0, r: 16, h: 42, speed: 4.5, color: "#1e90ff" };
+    const cpu = { x: 150, y: 0, z: 0, r: 16, h: 42, speed: 3.0, color: "#ff4500" };
+    const ball = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, r: 10 };
+
     function resetPositions() {
-      player.position.set(-10, 1.1, 0);
-      cpu.position.set(10, 1.1, 0);
-      ball.position.set(0, 0.6, 0);
-      ballVel.set(0, 0, 0);
+      player.x = -150; player.z = 0;
+      cpu.x = 150; cpu.z = 0;
+      ball.x = 0; ball.y = 0; ball.z = 0;
+      ball.vx = 0; ball.vy = 0; ball.vz = 0;
     }
 
-    // 6. メインループ
-    function animate() {
-      requestAnimationFrame(animate);
+    // 3D座標(x, y, z)を画面上の2D座標に変換するカメラ投影関数
+    function project(x, y, z) {
+      // 奥行き(z)に応じた遠近感スケール（手前が大きく、奥が小さくなる）
+      const depthFactor = (z + PITCH_D / 2) / PITCH_D; // 0(奥) 〜 1(手前)
+      const scale = 0.62 + depthFactor * 0.45;
+      
+      const screenX = canvas.width / 2 + x * scale;
+      const groundY = 230 + depthFactor * 260; // ピッチの地面位置
+      const screenY = groundY - y * scale;     // 高さ(y)の分だけ上にずらす
+      
+      return { x: screenX, y: screenY, scale: scale, groundY: groundY };
+    }
 
-      // プレイヤー移動
-      const speed = 0.25;
-      if (keys["ArrowUp"] && player.position.z > -pitchDepth/2 + 1) player.position.z -= speed;
-      if (keys["ArrowDown"] && player.position.z < pitchDepth/2 - 1) player.position.z += speed;
-      if (keys["ArrowLeft"] && player.position.x > -pitchWidth/2 + 1) player.position.x -= speed;
-      if (keys["ArrowRight"] && player.position.x < pitchWidth/2 - 1) player.position.x += speed;
+    function update() {
+      // 1. プレイヤーの移動
+      if (keys["ArrowUp"] && player.z > -PITCH_D / 2 + 15) player.z -= player.speed;
+      if (keys["ArrowDown"] && player.z < PITCH_D / 2 - 15) player.z += player.speed;
+      if (keys["ArrowLeft"] && player.x > -PITCH_W / 2 + 15) player.x -= player.speed;
+      if (keys["ArrowRight"] && player.x < PITCH_W / 2 - 15) player.x += player.speed;
 
-      // CPUのAI
-      const cpuSpeed = 0.16;
-      const dxCpu = ball.position.x - cpu.position.x;
-      const dzCpu = ball.position.z - cpu.position.z;
+      // 2. CPUの移動（ボールを追いかける）
+      const dxCpu = ball.x - cpu.x;
+      const dzCpu = ball.z - cpu.z;
       const distCpu = Math.hypot(dxCpu, dzCpu);
-      if (distCpu > 0.1) {
-        cpu.position.x += (dxCpu / distCpu) * cpuSpeed;
-        cpu.position.z += (dzCpu / distCpu) * cpuSpeed;
+      if (distCpu > 1) {
+        cpu.x += (dxCpu / distCpu) * cpu.speed;
+        cpu.z += (dzCpu / distCpu) * cpu.speed;
       }
 
-      // ボールの物理演算
-      ball.position.add(ballVel);
-      if (ball.position.y > 0.6) {
-        ballVel.y -= 0.025; // 重力
+      // 3. ボールの3D物理演算（重力・バウンド・芝の摩擦）
+      ball.x += ball.vx;
+      ball.y += ball.vy;
+      ball.z += ball.vz;
+
+      if (ball.y > 0) {
+        ball.vy -= 0.45; // 重力
       } else {
-        ball.position.y = 0.6;
-        ballVel.y = -ballVel.y * 0.6; // バウンド
-        ballVel.x *= 0.97; // 摩擦
-        ballVel.z *= 0.97;
+        ball.y = 0;
+        if (Math.abs(ball.vy) > 1.5) {
+          ball.vy = -ball.vy * 0.6; // バウンド
+        } else {
+          ball.vy = 0;
+        }
+        ball.vx *= 0.96; // 摩擦
+        ball.vz *= 0.96;
       }
 
-      // キック判定
-      checkKick(player, keys["Space"] ? 0.9 : 0.35, keys["ShiftLeft"] ? 0.5 : 0);
-      checkKick(cpu, 0.5, 0.1);
+      // 4. キック判定
+      checkKick(player, keys["Space"] ? 14 : 6, keys["ShiftLeft"] ? 11 : 0);
+      checkKick(cpu, 8, 3);
 
-      // ゴール判定＆壁の跳ね返り
-      if (Math.abs(ball.position.z) > pitchDepth / 2 - 0.6) {
-        ballVel.z *= -0.8;
-        ball.position.z = Math.sign(ball.position.z) * (pitchDepth / 2 - 0.6);
+      // 5. ピッチ端の跳ね返り＆ゴール判定
+      if (Math.abs(ball.z) > PITCH_D / 2) {
+        ball.vz *= -0.8;
+        ball.z = Math.sign(ball.z) * (PITCH_D / 2);
       }
 
-      if (Math.abs(ball.position.x) > pitchWidth / 2) {
-        if (Math.abs(ball.position.z) < 4 && ball.position.y < 3) {
-          if (ball.position.x > 0) score.you++; else score.cpu++;
+      if (Math.abs(ball.x) > PITCH_W / 2) {
+        // ゴール枠内（幅と高さ）に入っているかチェック
+        if (Math.abs(ball.z) < GOAL_W / 2 && ball.y < GOAL_H) {
+          if (ball.x > 0) score.you++; else score.cpu++;
           document.getElementById("score").textContent = `YOU ${score.you} - ${score.cpu} CPU`;
           resetPositions();
         } else {
-          ballVel.x *= -0.8;
-          ball.position.x = Math.sign(ball.position.x) * (pitchWidth / 2);
+          ball.vx *= -0.8;
+          ball.x = Math.sign(ball.x) * (PITCH_W / 2);
         }
       }
-
-      // カメラ追従
-      camera.position.x = ball.position.x * 0.5;
-      camera.position.y = 22;
-      camera.position.z = 32 + ball.position.z * 0.3;
-      camera.lookAt(ball.position.x * 0.7, 0, ball.position.z * 0.5);
-
-      renderer.render(scene, camera);
     }
 
     function checkKick(entity, power, lift) {
-      const dx = ball.position.x - entity.position.x;
-      const dz = ball.position.z - entity.position.z;
+      const dx = ball.x - entity.x;
+      const dz = ball.z - entity.z;
       const dist = Math.hypot(dx, dz);
 
-      if (dist < 1.5 && ball.position.y < 2.2) {
+      if (dist < entity.r + ball.r + 4 && ball.y < entity.h) {
         const angle = Math.atan2(dz, dx);
-        ballVel.x = Math.cos(angle) * power;
-        ballVel.z = Math.sin(angle) * power;
-        if (lift > 0) ballVel.y = lift;
+        ball.vx = Math.cos(angle) * power;
+        ball.vz = Math.sin(angle) * power;
+        if (lift > 0) ball.vy = lift;
       }
     }
 
-    window.addEventListener("resize", () => {
-      camera.aspect = window.innerWidth / window.innerHeight;
-      camera.updateProjectionMatrix();
-      renderer.setSize(window.innerWidth, window.innerHeight);
-    });
+    function drawPitch() {
+      // ピッチの4隅を投影して台形の3Dフィールドを描画
+      const tl = project(-PITCH_W / 2, 0, -PITCH_D / 2);
+      const tr = project(PITCH_W / 2, 0, -PITCH_D / 2);
+      const br = project(PITCH_W / 2, 0, PITCH_D / 2);
+      const bl = project(-PITCH_W / 2, 0, PITCH_D / 2);
 
-    animate();
+      ctx.fillStyle = "#2e8b57";
+      ctx.beginPath();
+      ctx.moveTo(tl.x, tl.y);
+      ctx.lineTo(tr.x, tr.y);
+      ctx.lineTo(br.x, br.y);
+      ctx.lineTo(bl.x, bl.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      // センターライン
+      const ct = project(0, 0, -PITCH_D / 2);
+      const cb = project(0, 0, PITCH_D / 2);
+      ctx.beginPath();
+      ctx.moveTo(ct.x, ct.y);
+      ctx.lineTo(cb.x, cb.y);
+      ctx.stroke();
+    }
+
+    function drawGoal(xPos) {
+      const p1 = project(xPos, 0, -GOAL_W / 2);
+      const p2 = project(xPos, 0, GOAL_W / 2);
+      const t1 = project(xPos, GOAL_H, -GOAL_W / 2);
+      const t2 = project(xPos, GOAL_H, GOAL_W / 2);
+
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(t1.x, t1.y);
+      ctx.lineTo(t2.x, t2.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+    }
+
+    function drawPlayer(p) {
+      const pos = project(p.x, 0, p.z);
+      const w = p.r * 2 * pos.scale;
+      const h = p.h * pos.scale;
+
+      // 足元の影
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.beginPath();
+      ctx.ellipse(pos.x, pos.y, w * 0.7, w * 0.35, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 体（ユニフォーム）
+      ctx.fillStyle = p.color;
+      ctx.fillRect(pos.x - w / 2, pos.y - h, w, h * 0.75);
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(pos.x - w / 2, pos.y - h, w, h * 0.75);
+
+      // 頭
+      ctx.fillStyle = "#ffdbac";
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y - h - w * 0.25, w * 0.38, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    function drawBall() {
+      const pos = project(ball.x, ball.y, ball.z);
+      const r = ball.r * pos.scale;
+
+      // 地面に落ちる影（ボールが高く浮くほど影が小さくなる）
+      const shadowScale = Math.max(0.3, 1 - ball.y / 200);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.4)";
+      ctx.beginPath();
+      ctx.ellipse(pos.x, pos.groundY, r * shadowScale, r * 0.5 * shadowScale, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // ボール本体
+      ctx.fillStyle = "#ffffff";
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y - r, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#000";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawPitch();
+      drawGoal(-PITCH_W / 2);
+      drawGoal(PITCH_W / 2);
+
+      // 奥にあるオブジェクトから手前の順に描画（3Dの前後関係を正しく見せる）
+      const objects = [
+        { z: player.z, draw: () => drawPlayer(player) },
+        { z: cpu.z, draw: () => drawPlayer(cpu) },
+        { z: ball.z, draw: () => drawBall() }
+      ];
+      objects.sort((a, b) => a.z - b.z);
+      objects.forEach(obj => obj.draw());
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    loop();
   </script>
 </body>
 </html>
